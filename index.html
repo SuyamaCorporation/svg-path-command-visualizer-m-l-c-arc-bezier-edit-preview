@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SVG パスコマンド ビジュアライザ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&family=Noto+Sans+JP:wght@400;700&display=swap');
+  body { font-family: 'Noto Sans JP', sans-serif; }
+  textarea, .mono { font-family: 'Roboto Mono', monospace; }
+  canvas { cursor: crosshair; }
+</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-4">
+  <h1 class="text-xl font-bold mb-4 text-purple-400 text-center">SVG パスコマンド ビジュアライザ</h1>
+
+  <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+    <!-- 入力パネル -->
+    <div class="space-y-3">
+      <div>
+        <label for="path-input" class="text-sm text-gray-400 block mb-1">d属性を入力（リアルタイムプレビュー）</label>
+        <textarea id="path-input" rows="6" class="mono w-full bg-gray-800 border border-gray-600 rounded p-3 text-sm focus:outline-none focus:border-purple-400 resize-y" placeholder="M 50 50 L 200 50 C 200 100 50 100 50 50 Z" aria-label="SVGパスd属性入力"></textarea>
+      </div>
+
+      <!-- サンプル -->
+      <div>
+        <p class="text-xs text-gray-500 mb-1">サンプル:</p>
+        <div class="flex flex-wrap gap-1">
+          <button class="sample-btn text-xs px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded" data-s="simple">直線</button>
+          <button class="sample-btn text-xs px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded" data-s="bezier">ベジェ</button>
+          <button class="sample-btn text-xs px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded" data-s="arc">アーク</button>
+          <button class="sample-btn text-xs px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded" data-s="heart">ハート</button>
+          <button class="sample-btn text-xs px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded" data-s="star">星</button>
+        </div>
+      </div>
+
+      <!-- コマンド凡例 -->
+      <div class="bg-gray-800 rounded p-3 text-xs space-y-1">
+        <p class="text-gray-400 font-bold mb-2">コマンド凡例</p>
+        <div class="grid grid-cols-2 gap-1">
+          <span><span class="text-red-400 font-bold">M</span> 移動（絶対）</span>
+          <span><span class="text-orange-400 font-bold">m</span> 移動（相対）</span>
+          <span><span class="text-green-400 font-bold">L</span> 直線</span>
+          <span><span class="text-cyan-400 font-bold">C</span> 3次ベジェ</span>
+          <span><span class="text-blue-400 font-bold">Q</span> 2次ベジェ</span>
+          <span><span class="text-purple-400 font-bold">A</span> 楕円弧</span>
+          <span><span class="text-yellow-400 font-bold">H</span> 水平線</span>
+          <span><span class="text-pink-400 font-bold">V</span> 垂直線</span>
+          <span><span class="text-gray-300 font-bold">Z</span> パスを閉じる</span>
+        </div>
+      </div>
+
+      <!-- パース結果 -->
+      <div class="bg-gray-800 rounded p-3">
+        <p class="text-xs text-gray-400 mb-2">パース結果:</p>
+        <div id="parse-result" class="mono text-xs space-y-1 max-h-32 overflow-y-auto" aria-live="polite"></div>
+      </div>
+
+      <!-- エラー表示 -->
+      <div id="error-msg" class="text-red-400 text-xs" aria-live="assertive"></div>
+    </div>
+
+    <!-- キャンバスプレビュー -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-between">
+        <p class="text-sm text-gray-400">Canvas プレビュー</p>
+        <div class="flex gap-2 items-center">
+          <label for="show-ctrl" class="text-xs text-gray-400">
+            <input type="checkbox" id="show-ctrl" checked class="mr-1" aria-label="制御点表示">制御点
+          </label>
+          <label for="show-grid" class="text-xs text-gray-400">
+            <input type="checkbox" id="show-grid" checked class="mr-1" aria-label="グリッド表示">グリッド
+          </label>
+        </div>
+      </div>
+      <canvas id="preview-canvas" width="460" height="460" class="w-full bg-gray-800 rounded border border-gray-700" aria-label="SVGパスプレビューキャンバス"></canvas>
+      <div id="cursor-pos" class="text-xs text-gray-500 text-right">x: -, y: -</div>
+    </div>
+  </div>
+
+<script>
+const samples = {
+  simple: 'M 50 80 L 200 50 L 350 150 L 250 350 L 100 300 Z',
+  bezier: 'M 80 230 C 80 100 350 100 350 230 C 350 360 80 360 80 230',
+  arc: 'M 230 80 A 150 100 0 0 1 380 230 A 150 100 0 0 1 230 380 A 150 100 0 0 1 80 230 A 150 100 0 0 1 230 80 Z',
+  heart: 'M 230 310 C 230 310 80 230 80 150 C 80 110 110 80 150 80 C 180 80 210 100 230 120 C 250 100 280 80 310 80 C 350 80 380 110 380 150 C 380 230 230 310 230 310 Z',
+  star: 'M 230 60 L 258 160 L 360 160 L 278 220 L 306 320 L 230 260 L 154 320 L 182 220 L 100 160 L 202 160 Z'
+};
+
+const colorMap = {
+  M:'#f87171', m:'#fb923c', L:'#4ade80', l:'#4ade80',
+  C:'#22d3ee', c:'#22d3ee', Q:'#60a5fa', q:'#60a5fa',
+  A:'#c084fc', a:'#c084fc', H:'#facc15', h:'#facc15',
+  V:'#f472b6', v:'#f472b6', Z:'#d1d5db', z:'#d1d5db',
+  S:'#2dd4bf', s:'#2dd4bf', T:'#a78bfa', t:'#a78bfa'
+};
+
+const canvas = document.getElementById('preview-canvas');
+const ctx = canvas.getContext('2d');
+const pathInput = document.getElementById('path-input');
+const parseResult = document.getElementById('parse-result');
+const errorMsg = document.getElementById('error-msg');
+const showCtrl = document.getElementById('show-ctrl');
+const showGrid = document.getElementById('show-grid');
+
+function parsePathData(d) {
+  const commands = [];
+  const re = /([MmLlHhVvCcSsQqTtAaZz])([\s\S]*?)(?=[MmLlHhVvCcSsQqTtAaZz]|$)/g;
+  let m;
+  while ((m = re.exec(d)) !== null) {
+    const cmd = m[1];
+    const nums = m[2].trim().split(/[\s,]+/).map(Number).filter(v => !isNaN(v));
+    commands.push({ cmd, nums });
+  }
+  return commands;
+}
+
+function drawGrid() {
+  const w = canvas.width, h = canvas.height;
+  ctx.strokeStyle = '#374151';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= w; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  for (let y = 0; y <= h; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+  // axes
+  ctx.strokeStyle = '#4b5563';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, h/2); ctx.lineTo(w, h/2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(w/2, 0); ctx.lineTo(w/2, h); ctx.stroke();
+}
+
+function drawControlPoint(x, y, color) {
+  ctx.beginPath();
+  ctx.arc(x, y, 4, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = 'white';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function drawControlLine(x1, y1, x2, y2, color) {
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function render() {
+  const d = pathInput.value.trim();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (showGrid.checked) drawGrid();
+
+  errorMsg.textContent = '';
+  parseResult.innerHTML = '';
+
+  if (!d) return;
+
+  let commands;
+  try { commands = parsePathData(d); } catch(e) {
+    errorMsg.textContent = 'パースエラー: ' + e.message; return;
+  }
+
+  // Draw path using canvas
+  let cx = 0, cy = 0, startX = 0, startY = 0;
+  let segIndex = 0;
+
+  // First pass: draw full path
+  ctx.beginPath();
+  ctx.strokeStyle = '#a78bfa';
+  ctx.lineWidth = 2;
+
+  const path2d = new Path2D(d);
+  ctx.stroke(path2d);
+
+  // Fill with low opacity
+  ctx.fillStyle = 'rgba(167, 139, 250, 0.1)';
+  ctx.fill(path2d, 'evenodd');
+
+  // Second pass: draw control points and annotations
+  if (showCtrl.checked) {
+    commands.forEach(({cmd, nums}, idx) => {
+      const color = colorMap[cmd] || '#ffffff';
+      switch(cmd) {
+        case 'M': case 'm': {
+          let x = cmd === 'M' ? nums[0] : cx + nums[0];
+          let y = cmd === 'M' ? nums[1] : cy + nums[1];
+          drawControlPoint(x, y, color);
+          cx = x; cy = y; startX = x; startY = y;
+          break;
+        }
+        case 'L': case 'l': {
+          for (let i = 0; i < nums.length; i += 2) {
+            let x = cmd === 'L' ? nums[i] : cx + nums[i];
+            let y = cmd === 'L' ? nums[i+1] : cy + nums[i+1];
+            drawControlPoint(x, y, color);
+            cx = x; cy = y;
+          }
+          break;
+        }
+        case 'C': case 'c': {
+          for (let i = 0; i < nums.length; i += 6) {
+            let c1x = cmd === 'C' ? nums[i] : cx+nums[i];
+            let c1y = cmd === 'C' ? nums[i+1] : cy+nums[i+1];
+            let c2x = cmd === 'C' ? nums[i+2] : cx+nums[i+2];
+            let c2y = cmd === 'C' ? nums[i+3] : cy+nums[i+3];
+            let ex = cmd === 'C' ? nums[i+4] : cx+nums[i+4];
+            let ey = cmd === 'C' ? nums[i+5] : cy+nums[i+5];
+            drawControlLine(cx, cy, c1x, c1y, '#22d3ee');
+            drawControlLine(ex, ey, c2x, c2y, '#22d3ee');
+            drawControlPoint(c1x, c1y, '#22d3ee88');
+            drawControlPoint(c2x, c2y, '#22d3ee88');
+            drawControlPoint(ex, ey, color);
+            cx = ex; cy = ey;
+          }
+          break;
+        }
+        case 'Q': case 'q': {
+          for (let i = 0; i < nums.length; i += 4) {
+            let qx = cmd === 'Q' ? nums[i] : cx+nums[i];
+            let qy = cmd === 'Q' ? nums[i+1] : cy+nums[i+1];
+            let ex = cmd === 'Q' ? nums[i+2] : cx+nums[i+2];
+            let ey = cmd === 'Q' ? nums[i+3] : cy+nums[i+3];
+            drawControlLine(cx, cy, qx, qy, '#60a5fa');
+            drawControlLine(ex, ey, qx, qy, '#60a5fa');
+            drawControlPoint(qx, qy, '#60a5fa88');
+            drawControlPoint(ex, ey, color);
+            cx = ex; cy = ey;
+          }
+          break;
+        }
+        case 'A': case 'a': {
+          for (let i = 0; i < nums.length; i += 7) {
+            let ex = cmd === 'A' ? nums[i+5] : cx+nums[i+5];
+            let ey = cmd === 'A' ? nums[i+6] : cy+nums[i+6];
+            drawControlPoint(ex, ey, color);
+            cx = ex; cy = ey;
+          }
+          break;
+        }
+        case 'H': case 'h': {
+          let x = cmd === 'H' ? nums[0] : cx+nums[0];
+          drawControlPoint(x, cy, color);
+          cx = x;
+          break;
+        }
+        case 'V': case 'v': {
+          let y = cmd === 'V' ? nums[0] : cy+nums[0];
+          drawControlPoint(cx, y, color);
+          cy = y;
+          break;
+        }
+        case 'Z': case 'z': {
+          cx = startX; cy = startY; break;
+        }
+      }
+    });
+  }
+
+  // Update parse result
+  commands.forEach(({cmd, nums}) => {
+    const color = colorMap[cmd] || '#ffffff';
+    const div = document.createElement('div');
+    const span1 = document.createElement('span');
+    span1.style.color = color;
+    span1.style.fontWeight = 'bold';
+    span1.textContent = cmd;
+    const span2 = document.createElement('span');
+    span2.style.color = '#9ca3af';
+    span2.textContent = ' ' + nums.join(', ');
+    div.appendChild(span1);
+    div.appendChild(span2);
+    parseResult.appendChild(div);
+  });
+}
+
+pathInput.addEventListener('input', render);
+showCtrl.addEventListener('change', render);
+showGrid.addEventListener('change', render);
+
+document.querySelectorAll('.sample-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    pathInput.value = samples[btn.dataset.s] || '';
+    render();
+  });
+});
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  const x = Math.round((e.clientX - rect.left) * scaleX);
+  const y = Math.round((e.clientY - rect.top) * scaleY);
+  document.getElementById('cursor-pos').textContent = 'x: ' + x + ', y: ' + y;
+});
+
+pathInput.value = samples.bezier;
+render();
+</script>
+</body>
+</html>
